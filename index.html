@@ -1,0 +1,248 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Rong Strike</title>
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<style>
+:root{--bg:#eef3ee;--fg:#10261c;--card:#fff;--go:#0b7a5c;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+@media(prefers-color-scheme:dark){:root:not([data-theme="light"]){color-scheme:dark;--bg:#0f1d18;--fg:#e6f2ea;--card:#19302700;--go:#22b88c}}
+:root[data-theme="dark"]{--bg:#0f1d18;--fg:#e6f2ea;--card:#19302700;--go:#22b88c}
+html,body{height:100%}body{margin:0;background:var(--bg);color:var(--fg);font:16px/1.5 system-ui,sans-serif}
+#lobby{max-width:420px;margin:auto;padding:16px}h1{font-size:40px;margin:0;font-style:italic}
+input,select,button{font:inherit;padding:12px;border-radius:10px;border:1px solid var(--go);background:var(--card);color:var(--fg);width:100%;box-sizing:border-box;margin:5px 0}
+button{background:var(--go);color:#fff;font-weight:700}
+#game{display:none;position:relative;height:100%;overflow:hidden;background:#000;color:#fff;text-shadow:0 1px 3px #000;user-select:none}
+video{width:100%;height:100%;object-fit:cover}
+.a{position:absolute}
+#aim{left:50%;top:50%;width:44px;height:44px;margin:-24px;border:2px solid #fff;border-radius:50%}
+#aim:after{content:"";position:absolute;inset:20px;background:#fff;border-radius:50%}
+#top{left:10px;right:10px;top:8px}#bar{height:10px;background:#0006;border-radius:5px}#hp{height:100%;background:#4ee08a;border-radius:5px}
+#msg{left:0;right:0;top:35%;text-align:center;font-size:24px;font-weight:700}
+#ctl{left:10px;right:10px;bottom:12px;display:flex;gap:8px;align-items:center}
+#fire{width:96px;height:96px;flex:none;border-radius:50%;background:#e2462f}
+</style>
+<div id="lobby">
+<h1>Rong Strike</h1>
+<p>ক্যামেরা দিয়ে ২ থেকে ১০ জনের খেলা। ২০০ HP।</p>
+<input id="name" placeholder="আপনার নাম" maxlength="12">
+<input id="code" placeholder="রুম পাসওয়ার্ড (সংখ্যা, যেমন 1234)" inputmode="numeric" maxlength="6">
+<label>আপনার ফোনের পেছনে লাগানো কাগজ বা জামার রং (প্রত্যেকের আলাদা)<select id="col"><option value="0">লাল</option><option value="30">কমলা</option><option value="58">হলুদ</option><option value="95">টিয়া</option><option value="140">সবুজ</option><option value="180">আকাশি</option><option value="215">নীল</option><option value="250">গাঢ় নীল</option><option value="285">বেগুনি</option><option value="325">গোলাপি</option></select></label>
+<label>খেলার ধরন<select id="mode"><option value="on">অনলাইন (বন্ধুরা দূরে)</option><option value="flash">ফ্ল্যাশ আলো (কাছাকাছি)</option><option value="near">কাছাকাছি (রং দিয়ে)</option></select></label>
+<button id="go">রুমে ঢুকুন</button>
+<p id="err" role="alert"></p>
+<p>খোলা নিরাপদ মাঠে খেলুন। রাস্তার পাশে বা অচেনা মানুষের দিকে ক্যামেরা তাক করবেন না।</p>
+</div>
+<div id="game">
+<video id="v" playsinline muted autoplay></video>
+<div class="a" id="aim"></div>
+<div class="a" id="top"><div id="bar"><div id="hp"></div></div><div id="info"></div><div id="board"></div></div>
+<div class="a" id="msg" aria-live="polite"></div>
+<div class="a" id="ctl"><select id="gun"></select><button id="rl">রিলোড</button><button id="fire">গুলি</button></div>
+</div>
+<script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
+<script>
+function joinRoom(code){return new Promise((ok,no)=>{
+ if(!window.Peer)return no();
+ const hid="rongstrike-bd7-"+code,mine={},conns=[];let all={},fn=null,id,up=null,host=true,p;
+ const room={peers:()=>Object.entries(all).map(([k,v])=>({peer:k,isMe:k==id,sameTab:k==id,presence:v})),
+  presence:o=>{Object.assign(mine,o);send();return Promise.resolve()},
+  onPeers:f=>{fn=f;f()},leave:()=>p.destroy(),isHost:()=>host};
+ const changed=()=>fn&&fn();
+ function send(){if(!id)return;if(host){all[id]={...mine};conns.forEach(c=>c.open&&c.send(all));changed()}else if(up&&up.open)up.send(mine)}
+ function start(asHost){host=asHost;p=asHost?new Peer(hid):new Peer();
+  p.on("open",i=>{id=i;if(host){all[id]={};setInterval(send,1000);ok(room)}else{up=p.connect(hid,{reliable:true});
+   up.on("open",()=>{setInterval(send,1000);ok(room)});up.on("data",d=>{all=d;changed()});up.on("close",()=>say("হোস্ট চলে গেছে, আবার রুমে ঢুকুন",6000))}});
+  p.on("connection",c=>{if(conns.length>=9)return c.on("open",()=>c.close());conns.push(c);
+   c.on("data",d=>{all[c.peer]=d;send()});c.on("close",()=>{delete all[c.peer];conns.splice(conns.indexOf(c),1);send()})});
+  p.on("error",e=>{if(asHost&&e.type=="unavailable-id"){p.destroy();start(false)}else no(e)})}
+ start(true);setTimeout(no,15000);
+})}
+const $=id=>document.getElementById(id);
+const G=[["MP40",17,110,32,110,35],["M4A1",20,150,30,140,18],["AK-47",25,190,30,70,18],["SCAR",20,170,30,100,18],["UMP",17,130,30,120,28],["Groza",22,170,30,85,18],["M249",17,100,100,75,25],["পিস্তল",17,300,12,160,30],["শটগান",25,800,6,40,55],["স্নাইপার AWM",40,1400,5,50,7]];
+G.forEach((g,i)=>$("gun").add(new Option(g[0]+" (−"+g[1]+")",i)));
+let room=null,me=null,hp=200,dead=false,ammo=30,last=0,dmg={},kb={},seen={},kills={},name,col,ac;
+const num=x=>Number(x)||0;
+function say(t,ms=1200){$("msg").textContent=t;clearTimeout(say.t);say.t=setTimeout(()=>$("msg").textContent="",ms)}
+function sound(f){try{const n=ac.sampleRate*.12,b=ac.createBuffer(1,n,ac.sampleRate),d=b.getChannelData(0);for(let i=0;i<n;i++)d[i]=(Math.random()*2-1)*(1-i/n)**3;const s=ac.createBufferSource(),l=ac.createBiquadFilter();s.buffer=b;l.frequency.value=f*25;s.connect(l).connect(ac.destination);s.start()}catch(e){}}
+const others=()=>room?room.peers().filter(p=>!p.isMe||!p.sameTab):[];
+function push(){if(room)room.presence({n:name,c:col,hp,dmg,kb}).catch(()=>{})}
+function draw(){
+ $("hp").style.width=hp/2+"%";
+ const K=Object.values(kills).reduce((a,b)=>a+b,0);
+ $("info").textContent=`HP ${hp}  কিল ${K}  গুলি ${ammo}  রুম ${$("code").value}`;
+ $("board").textContent=others().map(p=>`${String(p.presence.n||"?").slice(0,12)}: ${num(p.presence.hp)} HP`).join(" | ")||"বন্ধুদের জন্য অপেক্ষা…";
+}
+function sync(){
+ const self=room.peers().find(p=>p.isMe&&p.sameTab);if(!self)return;me=self.peer;
+ for(const p of others()){
+  const q=p.presence,cur=num(q.dmg&&q.dmg[me]),d=cur-(seen[p.peer]||0);seen[p.peer]=cur;
+  kills[p.peer]=Math.max(kills[p.peer]||0,num(q.kb&&q.kb[me]));
+  if(d>0&&!dead){hp=Math.max(0,hp-d);navigator.vibrate&&navigator.vibrate(150);say("আপনার গায়ে গুলি লেগেছে!");
+   if(!hp){dead=true;kb[p.peer]=(kb[p.peer]||0)+1;say("আপনি আউট! ৮ সেকেন্ডে ফিরবেন",8000);setTimeout(()=>{hp=200;dead=false;push();draw()},8000)}
+   push()}
+ }
+ draw();
+}
+const cv=document.createElement("canvas");cv.width=cv.height=12;const cx=cv.getContext("2d",{willReadFrequently:true});
+function hueAtAim(){
+ const v=$("v");if(!v.videoWidth)return[];
+ cx.drawImage(v,v.videoWidth/2-12,v.videoHeight/2-12,24,24,0,0,12,12);
+ const d=cx.getImageData(0,0,12,12).data,out=[];
+ for(let i=0;i<d.length;i+=4){const r=d[i],g=d[i+1],b=d[i+2],M=Math.max(r,g,b),m=Math.min(r,g,b),c=M-m;
+  if(M<50||c/M<.45)continue;
+  let h=M==r?(g-b)/c:M==g?2+(b-r)/c:4+(r-g)/c;out.push((h*60+360)%360)}
+ return out;
+}
+const gap=(a,b)=>Math.min(Math.abs(a-b),360-Math.abs(a-b));
+function target(hs,need){let best=null,top=need;const o=others(),score=new Map();
+ for(const h of hs){let w=null,d=19;for(const p of o){const x=gap(h,num(p.presence.c));if(x<d){d=x;w=p}}if(w)score.set(w,(score.get(w)||0)+1)}
+ score.forEach((n,p)=>{if(n>top&&num(p.presence.hp)>0){top=n;best=p}});return best}
+$("fire").onclick=()=>{
+ const g=G[$("gun").value],now=Date.now();
+ if(dead||now-last<g[2])return;
+ if(!ammo)return say("রিলোড করুন");
+ last=now;ammo--;sound(g[4]);
+ const hs=hueAtAim();
+ const t=target(hs,g[5]);
+ if(t){dmg[t.peer]=(dmg[t.peer]||0)+g[1];say("হিট! −"+g[1],600);push()}
+ else say(others().length?"মিস! নিশানা টার্গেটে রাখুন":"রুমে অন্য কেউ নেই",700);
+ draw();
+};
+const reload=()=>{ammo=0;say("রিলোড হচ্ছে…");const i=$("gun").value;setTimeout(()=>{if($("gun").value==i){ammo=G[i][3];draw()}},1500);draw()};
+$("rl").onclick=reload;$("gun").onchange=reload;
+$("go").onclick=async()=>{
+ const code=$("code").value.replace(/\D/g,"");name=$("name").value.trim()||"খেলোয়াড়";col=+$("col").value;
+ if(!code)return $("err").textContent="রুম কোড লিখুন।";
+ try{ac=ac||new AudioContext()}catch(e){}
+ try{$("v").srcObject=await navigator.mediaDevices.getUserMedia({video:{facingMode:"environment"}})}
+ catch(e){return $("err").textContent="ক্যামেরা চালু হয়নি। Claude অ্যাপে নয়, Chrome ব্রাউজারে খুলে ক্যামেরা Allow করুন।"}
+ try{document.documentElement.requestFullscreen().catch(()=>{})}catch(e){}
+ $("lobby").style.display="none";$("game").style.display="block";draw();
+ say("রুমে যুক্ত হচ্ছে…",15000);try{room=await joinRoom(code);say("রুমে যুক্ত হয়েছেন");if(room.isHost()&&window.onRoom)window.onRoom()}catch(e){room=null}
+ if(!room){say("অনলাইন রুম চালু হয়নি। শুধু ক্যামেরা অনুশীলন চলবে।",6000);return}
+ if(room.peers().filter(p=>!p.isMe).length>9){say("রুম ভর্তি। অন্য কোড দিন।",5000);room.leave();room=null;return}
+ room.onPeers(sync,()=>say("রুমের সংযোগ কেটে গেছে",5000));push();draw();
+};
+</script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.js"></script>
+<script>
+(()=>{
+const el=(t,p,css,text)=>{const e=document.createElement(t);e.style.cssText=css||"";if(text)e.textContent=text;p.appendChild(e);return e};
+const show=el("button",$("game"),"position:absolute;right:10px;top:90px;width:auto","রুম QR");
+const box=el("div",$("game"),"display:none;position:absolute;inset:0;background:#fff;color:#000;text-shadow:none;place-content:center;justify-items:center;gap:12px;z-index:5");
+show.onclick=()=>{if(!window.QRCode)return say("QR লোড হয়নি, রুম কোড বলে দিন");
+ box.textContent="";new QRCode(el("div",box),{text:(location.protocol.indexOf("http")==0?location.href.split("#")[0]+"#r=":"LW:")+$("code").value.replace(/\D/g,""),width:220,height:220});
+ el("div",box,"","রুম "+$("code").value+" (বন্ধ করতে চাপুন)");box.style.display="grid"};
+box.onclick=()=>box.style.display="none";
+const scan=el("button",$("lobby"),"","QR স্ক্যান করে ঢুকুন");$("go").after(scan);
+const v=el("video",$("lobby"),"display:none;width:100%;height:240px");v.muted=true;v.playsInline=true;scan.after(v);
+const c=document.createElement("canvas"),x=c.getContext("2d",{willReadFrequently:true});let s=null;
+const stop=()=>{s&&s.getTracks().forEach(t=>t.stop());s=null;v.style.display="none"};
+function tick(){if(!s)return;if(v.videoWidth){c.width=v.videoWidth;c.height=v.videoHeight;x.drawImage(v,0,0);
+ const r=jsQR(x.getImageData(0,0,c.width,c.height).data,c.width,c.height),m=r&&/(?:^LW:|#r=)(\d{1,6})$/.exec(r.data);
+ if(m){stop();$("code").value=m[1];$("go").click();return}}
+ requestAnimationFrame(tick)}
+scan.onclick=async()=>{if(s)return stop();if(!window.jsQR)return $("err").textContent="স্ক্যানার লোড হয়নি। রুম কোড লিখুন।";
+ try{s=await navigator.mediaDevices.getUserMedia({video:{facingMode:"environment"}})}catch(e){return $("err").textContent="ক্যামেরার অনুমতি পাওয়া যায়নি।"}
+ v.srcObject=s;v.style.display="block";v.play();tick()};
+$("go").addEventListener("click",stop);
+window.onRoom=()=>show.click();
+const h=/^#r=(\d{1,6})$/.exec(location.hash);if(h)$("code").value=h[1];
+const gun=el("div",$("game"),"position:absolute;right:0;bottom:120px;width:60%;pointer-events:none");
+const R=(x,y,w,h,f,r)=>`<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="${r||2}" fill="${f}" stroke="#111"/>`;
+const P=(d,f)=>`<path d="${d}" fill="${f}" stroke="#111" stroke-width="1.5"/>`;
+const M="#3b4046",D="#22262a",W="#8a5a2b",T="#a89468";
+function art(i){
+ const long=[62,48,30,40,70,44,26,110,40,8][i],body=[D,M,M,T,D,D,M,D,M,"#4c5a3a"][i],wood=i==2||i==8?W:D;
+ let a=R(long,44,100-Math.min(long,90)+30,9,D)+R(100,36,100,30,body,4)+R(190,42,60,22,wood,4)+P("M175 64L200 64L215 112L188 112Z",wood)+R(long+4,36,5,9,D);
+ if(i==7)return R(95,36,95,24,M,3)+P("M155 58L190 58L202 112L172 112Z",D)+R(100,32,6,5,D);
+ if(i!=8&&i!=9)a+=i==2?P("M125 66Q118 95 95 112L120 118Q145 92 150 66Z",D):i==6?R(115,66,45,38,"#56603f",5):R(130,66,18,i==0?52:40,D);
+ if(i==8)a+=R(55,55,75,13,W,5);
+ if(i==9)a+=R(115,16,80,16,D,8)+R(130,30,8,8,D)+R(170,30,8,8,D);else a+=R(108,29,6,8,D)+R(178,29,10,8,D);
+ return a}
+const paint=()=>gun.innerHTML=`<svg viewBox="0 0 260 125" width="100%">${art(+$("gun").value)}</svg>`;
+$("gun").addEventListener("change",paint);paint();
+$("fire").addEventListener("click",()=>{gun.style.transform="translate(8px,8px)";setTimeout(()=>gun.style.transform="",80)});
+$("fire").addEventListener("pointerdown",()=>{ac&&ac.resume()});
+})();
+</script>
+<script>
+setInterval(()=>{if($("game").style.display!="block")return;const hs=hueAtAim();
+ const on=!!target(hs,G[$("gun").value][5]);
+ $("aim").style.borderColor=on?"#3f6":"#fff";$("aim").style.borderWidth=on?"5px":"2px"},250);
+</script>
+<script>
+(()=>{
+const online=()=>$("mode").value=="on",near=window.target,marks={};
+let dx=0,dy=0,gx=0,gy=0,a0=null,b0=0,px=null,py=0;
+const wrap=a=>((a+540)%360)-180;
+addEventListener("deviceorientation",e=>{if(e.alpha==null)return;if(a0==null){a0=e.alpha;b0=e.beta}gx=-wrap(e.alpha-a0);gy=e.beta-b0});
+const v=$("v");v.style.touchAction="none";
+v.onpointerdown=e=>{px=e.clientX;py=e.clientY;v.setPointerCapture(e.pointerId)};
+v.onpointermove=e=>{if(px==null)return;dx-=(e.clientX-px)/5;dy+=(e.clientY-py)/5;px=e.clientX;py=e.clientY};
+v.onpointerup=v.onpointercancel=()=>px=null;
+const arrow=document.createElement("div");arrow.style.cssText="position:absolute;left:0;right:0;top:60%;text-align:center;font-size:24px;font-weight:700;pointer-events:none";$("game").appendChild(arrow);
+function frame(){
+ requestAnimationFrame(frame);
+ const list=online()?others():[],t=Date.now(),W=$("game").clientWidth,H=$("game").clientHeight,keep={};
+ for(const p of list){
+  let m=marks[p.peer];
+  if(!m){m=marks[p.peer]=document.createElement("div");m.style.cssText="position:absolute;width:70px;height:120px;margin:-60px -35px;border:3px solid #111;border-radius:14px;text-align:center;font-weight:700;pointer-events:none";$("game").appendChild(m)}
+  keep[p.peer]=1;
+  const h=[...p.peer].reduce((n,c)=>(n*31+c.charCodeAt(0))%997,7);
+  const az=h%90-45+25*Math.sin(t/1700+h),el=10*Math.sin(t/2300+h);
+  m.style.left=W/2+wrap(az-gx-dx)*W/60+"px";m.style.top=H/2-(el-gy-dy)*H/90+"px";
+  m.style.background=`hsl(${num(p.presence.c)} 75% 45%)`;m.style.display=num(p.presence.hp)>0?"block":"none";
+  const lc=Object.keys(keep).length%2?"#ff1f1f":"#1f7bff";m.style.boxShadow=`0 0 ${Math.floor(t/300)%2?30:12}px 8px ${lc}`;m.style.borderColor=lc;
+  m.textContent="◉ "+String(p.presence.n||"?").slice(0,8)+" "+num(p.presence.hp);
+ }
+ const f=list.find(p=>num(p.presence.hp)>0);let d="";
+ if(f){const r=marks[f.peer].getBoundingClientRect(),x=r.left+r.width/2,y=r.top+r.height/2;d=x<0?"⬅ টার্গেট":x>W?"টার্গেট ➡":y<0?"⬆ টার্গেট":y>H?"⬇ টার্গেট":""}
+ arrow.textContent=d;
+ for(const k in marks)if(!keep[k]){marks[k].remove();delete marks[k]}
+}
+frame();
+window.target=(hs,need)=>{if(!online())return near(hs,need);
+ const c=$("aim").getBoundingClientRect(),x=c.left+c.width/2,y=c.top+c.height/2;
+ return others().find(p=>{const m=marks[p.peer];if(!m||num(p.presence.hp)<=0)return false;const r=m.getBoundingClientRect();return x>r.left-20&&x<r.right+20&&y>r.top-20&&y<r.bottom+20})||null};
+})();
+</script>
+<script>
+(()=>{
+const prev=window.target,c=document.createElement("canvas");c.width=c.height=30;const x=c.getContext("2d",{willReadFrequently:true});
+window.target=(hs,need)=>{
+ if($("mode").value!="flash")return prev(hs,need);
+ const v=$("v");if(!v.videoWidth)return null;
+ x.drawImage(v,v.videoWidth/2-30,v.videoHeight/2-30,60,60,0,0,30,30);
+ const d=x.getImageData(0,0,30,30).data;let n=0;
+ for(let i=0;i<d.length;i+=4)if(Math.min(d[i],d[i+1],d[i+2])>240)n++;
+ if(n<4||n>600)return null;
+ const live=others().filter(p=>num(p.presence.hp)>0);
+ return live.length==1?live[0]:prev(hs,5);
+};
+let want=false,busy=false,auto=false;
+const btn=document.createElement("button");btn.textContent="🔦 ফ্ল্যাশ";btn.style.cssText="position:absolute;left:10px;top:90px;width:auto";$("game").appendChild(btn);
+const track=()=>$("v").srcObject&&$("v").srcObject.getVideoTracks()[0];
+const has=t=>!!(t&&t.getCapabilities&&t.getCapabilities().torch);
+const open=q=>navigator.mediaDevices.getUserMedia({video:q});
+const wait=()=>new Promise(r=>setTimeout(r,600));
+async function findCamera(){
+ const list=(await navigator.mediaDevices.enumerateDevices()).filter(d=>d.kind=="videoinput");
+ for(const d of list){track()&&track().stop();
+  try{$("v").srcObject=await open({deviceId:{exact:d.deviceId}});await wait();
+   if(has(track())&&track().getSettings().facingMode!="user")return true}catch(e){}}
+ track()&&track().stop();$("v").srcObject=await open({facingMode:"environment"});return false}
+async function torch(on){
+ if(busy||!track())return;busy=true;
+ try{if(track().readyState=="ended")$("v").srcObject=await open({facingMode:"environment"});
+  if(on&&!has(track())){await wait();if(!has(track())&&!await findCamera())throw 0}
+  await track().applyConstraints({advanced:[{torch:on}]});
+  btn.style.background=on?"#d9a400":""}
+ catch(e){want=false;btn.style.background="";say("এই ফোন বা ব্রাউজারে ফ্ল্যাশ চালু করা গেল না",5000)}
+ busy=false}
+btn.onclick=()=>{want=!want;torch(want)};
+setInterval(()=>{if($("game").style.display!="block")return;
+ if(!auto&&$("mode").value=="flash"&&track()){auto=true;want=true}
+ if(want)torch(true)},2000);
+})();
+</script>
